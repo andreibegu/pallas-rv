@@ -1,0 +1,2 @@
+add_llvm_pass_plugin(PallasRuntimeVerification PassPlugin.cpp)
+target_link_libraries(PallasRuntimeVerification PRIVATE pallas_rv_core)

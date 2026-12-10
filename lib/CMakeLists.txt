@@ -1,0 +1,20 @@
+add_llvm_library(pallas_rv_core STATIC
+    irspec/SpecMetadata.cpp
+    instrumentation/TraceInstrumentation.cpp
+    instrumentation/AnnotationSites.cpp
+    passes/RuntimeVerificationPass.cpp
+    LINK_COMPONENTS Core Passes Support
+)
+
+set_target_properties(pallas_rv_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_features(pallas_rv_core PUBLIC cxx_std_17)
+
+target_include_directories(pallas_rv_core
+    PUBLIC "${PROJECT_SOURCE_DIR}/include"
+)
+target_include_directories(pallas_rv_core SYSTEM
+    PUBLIC ${LLVM_INCLUDE_DIRS}
+)
+
+separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
+target_compile_definitions(pallas_rv_core PUBLIC ${LLVM_DEFINITIONS_LIST})
