@@ -13,14 +13,7 @@ find_program(PALLAS_RV_OPT
     HINTS "${LLVM_TOOLS_BINARY_DIR}"
     REQUIRED
 )
-find_program(PALLAS_RV_CLANG
-    NAMES clang-17 clang
-    HINTS "${LLVM_TOOLS_BINARY_DIR}"
-    REQUIRED
-)
-
 add_subdirectory(lib)
 add_subdirectory(plugins)
 add_subdirectory(runtime)
 add_subdirectory(test)
-add_subdirectory(examples)
