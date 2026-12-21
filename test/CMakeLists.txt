@@ -14,14 +14,14 @@ add_custom_target(makeLitVenv
 
 add_custom_target(check
     COMMAND lit -v "${CMAKE_CURRENT_BINARY_DIR}"
-    DEPENDS PallasRuntimeVerification
+    DEPENDS PallasRuntimeVerification pallas_rv_runtime
     USES_TERMINAL
     VERBATIM
 )
 
 add_custom_target(checkV
     COMMAND "${LIT_VENV_PATH}/bin/lit" -v "${CMAKE_CURRENT_BINARY_DIR}"
-    DEPENDS PallasRuntimeVerification
+    DEPENDS PallasRuntimeVerification pallas_rv_runtime
     USES_TERMINAL
     VERBATIM
 )

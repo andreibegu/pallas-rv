@@ -1,9 +1,12 @@
 add_llvm_library(pallas_rv_core STATIC
     irspec/SpecMetadata.cpp
-    instrumentation/TraceInstrumentation.cpp
+    instrumentation/Instrumentation.cpp
     instrumentation/AnnotationSites.cpp
+    instrumentation/ContractCheck.cpp
+    instrumentation/Predicate.cpp
+    instrumentation/RuntimeCalls.cpp
     passes/RuntimeVerificationPass.cpp
-    LINK_COMPONENTS Core Passes Support
+    LINK_COMPONENTS Core Passes Support TransformUtils
 )
 
 set_target_properties(pallas_rv_core PROPERTIES POSITION_INDEPENDENT_CODE ON)

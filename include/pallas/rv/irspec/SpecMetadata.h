@@ -4,33 +4,21 @@
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Support/Error.h>
 
-#include <optional>
 #include <string>
 #include <vector>
 
 namespace llvm {
+
 class Function;
 class Instruction;
-class MDNode;
 class Module;
+class Value;
 }
 
 namespace pallas::irspec {
+
 enum class BlockKind { FunctionContract, Statements };
 enum class ClauseKind { Requires, Ensures, Assert };
-
-struct Clause {
-    ClauseKind kind;
-    const llvm::MDNode *metadata;
-};
-
-struct AnnotationBlock {
-    BlockKind kind;
-    llvm::Function *function;
-    llvm::Instruction *instruction;
-    const llvm::MDNode *metadata;
-    std::vector<Clause> clauses;
-};
 
 struct SourceLocation {
     std::string file = "unknown";
@@ -38,11 +26,27 @@ struct SourceLocation {
     unsigned column = 0;
 };
 
-llvm::StringRef clauseName(ClauseKind kind);
+struct Clause {
+    ClauseKind kind;
+    SourceLocation location;
+    llvm::Function *predicate = nullptr;
+    std::vector<llvm::Value *> arguments;
+    bool usesResult = false;
+};
+
+struct AnnotationBlock {
+    BlockKind kind;
+    llvm::Function *function;
+    llvm::Instruction *instruction;
+    std::vector<Clause> clauses;
+};
+
+bool isResult(const llvm::Function &function);
 llvm::StringRef blockName(BlockKind kind);
-std::optional<SourceLocation> readSourceLocation(const Clause &clause);
+
 llvm::Expected<std::vector<AnnotationBlock>>
 readAnnotations(llvm::Module &module);
+
 }
 
 #endif

@@ -5,9 +5,8 @@
 extern "C" {
 #endif
 
-void pallas_rv_trace(const char *kind, const char *function, const char *file,
-                     unsigned line, unsigned column);
-void pallas_rv_fail(const char *clause);
+void pallas_rv_fail(const char *kind, const char *function, const char *file,
+                    unsigned line, unsigned column);
 
 #ifdef __cplusplus
 }

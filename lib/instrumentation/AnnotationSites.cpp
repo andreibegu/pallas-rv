@@ -5,14 +5,15 @@
 #include <llvm/IR/Module.h>
 
 namespace pallas::instrumentation {
+
 llvm::Expected<std::vector<AnnotationSite>>
-findAnnotationSites(llvm::ArrayRef<irspec::AnnotationBlock> blocks) {
+findAnnotationSites(llvm::MutableArrayRef<irspec::AnnotationBlock> blocks) {
     std::vector<AnnotationSite> sites;
     std::vector<AnnotationSite> postconditions;
 
-    for (const auto &block : blocks) {
+    for (auto &block : blocks) {
         auto &function = *block.function;
-        if (function.isDeclaration() || block.clauses.empty()) {
+        if (block.clauses.empty()) {
             continue;
         }
 
@@ -23,7 +24,7 @@ findAnnotationSites(llvm::ArrayRef<irspec::AnnotationBlock> blocks) {
                                                function.getName());
         }
 
-        for (const auto &clause : block.clauses) {
+        for (auto &clause : block.clauses) {
             if (clause.kind == irspec::ClauseKind::Ensures) {
                 for (auto &instruction : llvm::instructions(function)) {
                     if (llvm::isa<llvm::ReturnInst>(instruction)) {
@@ -46,15 +47,16 @@ findAnnotationSites(llvm::ArrayRef<irspec::AnnotationBlock> blocks) {
             if (!before) {
                 return llvm::createStringError(
                     llvm::inconvertibleErrorCode(),
-                    "Unsupported trace insertion point in @" +
+                    "Unsupported annotation insertion point in @" +
                         function.getName());
             }
+
             sites.push_back({&block, &clause, before});
         }
     }
 
-    // Exit traces follow assertions at the same return.
     sites.insert(sites.end(), postconditions.begin(), postconditions.end());
+
     for (const auto &site : sites) {
         auto *tailCall = site.before->getParent()->getTerminatingMustTailCall();
         if (tailCall && tailCall->comesBefore(site.before)) {
@@ -66,4 +68,5 @@ findAnnotationSites(llvm::ArrayRef<irspec::AnnotationBlock> blocks) {
 
     return sites;
 }
+
 }

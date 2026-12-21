@@ -1,6 +1,10 @@
 /*@
+declare DEF_RESULT(int);
+@*/
+
+/*@
 requires x >= 0;
-ensures x >= 0;
+ensures _result(int) == x + 1;
 @*/
 int increment(int x)
 {

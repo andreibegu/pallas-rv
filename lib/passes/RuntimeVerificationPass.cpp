@@ -1,6 +1,6 @@
 #include "pallas/rv/passes/RuntimeVerificationPass.h"
 
-#include "pallas/rv/instrumentation/TraceInstrumentation.h"
+#include "pallas/rv/instrumentation/Instrumentation.h"
 #include "pallas/rv/irspec/SpecMetadata.h"
 
 #include <llvm/IR/Module.h>
@@ -14,7 +14,8 @@ pallas::RuntimeVerificationPass::run(llvm::Module &module,
         return llvm::PreservedAnalyses::all();
     }
 
-    auto changed = pallas::instrumentation::insertTraces(module, *blocks);
+    auto changed =
+        pallas::instrumentation::instrumentAnnotations(module, *blocks);
     if (!changed) {
         module.getContext().emitError(llvm::toString(changed.takeError()));
         return llvm::PreservedAnalyses::all();
