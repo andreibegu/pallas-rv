@@ -18,6 +18,9 @@ struct OldValues {
     void capture(irspec::Clause &clause, llvm::Function &function) const;
 };
 
+bool collectShortCircuitRhs(llvm::CallInst &call, Expression &rhs);
+void lowerShortCircuit(llvm::CallInst &call, const Expression &rhs);
+
 }
 
 #endif

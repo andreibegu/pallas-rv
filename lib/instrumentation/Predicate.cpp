@@ -3,6 +3,7 @@
 #include "Expression.h"
 
 #include <llvm/ADT/MapVector.h>
+#include <llvm/ADT/STLExtras.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
@@ -15,6 +16,7 @@ namespace {
 struct PredicateBinding {
     llvm::SmallVector<llvm::CallInst *> results;
     OldValues oldValues;
+    llvm::MapVector<llvm::CallInst *, Expression> shortCircuits;
     llvm::MapVector<irspec::Clause *, llvm::Function *> clauses;
 
     bool needsParameters() const {
@@ -36,6 +38,16 @@ llvm::Error analyzePredicate(llvm::Function &wrapper,
         switch (irspec::specOperator(*callee)) {
         case SpecOperator::None:
             continue;
+        case SpecOperator::And:
+        case SpecOperator::Or:
+        case SpecOperator::Imply:
+            if (!collectShortCircuitRhs(*call, binding.shortCircuits[call])) {
+                return llvm::createStringError(
+                    llvm::inconvertibleErrorCode(),
+                    "Unsupported short-circuit operand in @" +
+                        wrapper.getName());
+            }
+            break;
         case SpecOperator::Old:
             if (!binding.oldValues.collect(*call)) {
                 return llvm::createStringError(
@@ -137,6 +149,11 @@ llvm::Error preparePredicates(llvm::ArrayRef<AnnotationSite> sites) {
     }
 
     for (auto &[wrapper, binding] : bindings) {
+        // Move outer operands before splitting nested ones.
+        for (auto &[call, rhs] : llvm::reverse(binding.shortCircuits)) {
+            lowerShortCircuit(*call, rhs);
+        }
+
         if (!binding.needsParameters()) {
             continue;
         }

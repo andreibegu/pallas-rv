@@ -19,7 +19,7 @@ namespace pallas::irspec {
 
 enum class BlockKind { FunctionContract, Statements };
 enum class ClauseKind { Requires, Ensures, Assert };
-enum class SpecOperator { None, Old, Result, Unsupported };
+enum class SpecOperator { None, Old, Result, Imply, And, Or, Unsupported };
 
 struct SourceLocation {
     std::string file = "unknown";

@@ -191,6 +191,9 @@ SpecOperator pallas::irspec::specOperator(const llvm::Function &function) {
     return llvm::StringSwitch<SpecOperator>(getTag(*node))
         .Case("pallas.old", SpecOperator::Old)
         .Case("pallas.result", SpecOperator::Result)
+        .Case("pallas.imply", SpecOperator::Imply)
+        .Case("pallas.scAnd", SpecOperator::And)
+        .Case("pallas.scOr", SpecOperator::Or)
         .Default(SpecOperator::Unsupported);
 }
 
