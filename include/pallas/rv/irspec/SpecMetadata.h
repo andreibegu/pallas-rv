@@ -19,6 +19,7 @@ namespace pallas::irspec {
 
 enum class BlockKind { FunctionContract, Statements };
 enum class ClauseKind { Requires, Ensures, Assert };
+enum class SpecOperator { None, Old, Result, Unsupported };
 
 struct SourceLocation {
     std::string file = "unknown";
@@ -41,7 +42,7 @@ struct AnnotationBlock {
     std::vector<Clause> clauses;
 };
 
-bool isResult(const llvm::Function &function);
+SpecOperator specOperator(const llvm::Function &function);
 llvm::StringRef blockName(BlockKind kind);
 
 llvm::Expected<std::vector<AnnotationBlock>>

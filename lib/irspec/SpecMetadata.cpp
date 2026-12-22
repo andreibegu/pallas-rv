@@ -1,5 +1,6 @@
 #include "pallas/rv/irspec/SpecMetadata.h"
 
+#include <llvm/ADT/DenseMap.h>
 #include <llvm/ADT/StringSwitch.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DebugInfoMetadata.h>
@@ -64,20 +65,16 @@ SourceLocation readSourceLocation(const llvm::MDNode &clause) {
                           static_cast<unsigned>(column->getZExtValue())};
 }
 
+using LocalSlots =
+    llvm::DenseMap<const llvm::DILocalVariable *, llvm::AllocaInst *>;
+
 llvm::Value *resolveArgument(llvm::Function &function,
                              const llvm::DILocalVariable &source,
-                             llvm::Type *type, ClauseKind kind) {
-    if (kind == ClauseKind::Assert) {
-        for (auto &instruction : llvm::instructions(function)) {
-            auto *decl = llvm::dyn_cast<llvm::DbgDeclareInst>(&instruction);
-            if (!decl || decl->getVariable() != &source) {
-                continue;
-            }
-
-            auto *slot =
-                llvm::dyn_cast_or_null<llvm::AllocaInst>(decl->getAddress());
-            return slot && slot->getAllocatedType() == type ? slot : nullptr;
-        }
+                             llvm::Type *type, const LocalSlots &locals) {
+    auto it = locals.find(&source);
+    if (it != locals.end()) {
+        auto *slot = it->second;
+        return slot && slot->getAllocatedType() == type ? slot : nullptr;
     }
 
     if (!source.isParameter() || source.getArg() > function.arg_size()) {
@@ -89,7 +86,7 @@ llvm::Value *resolveArgument(llvm::Function &function,
 }
 
 llvm::Error readPredicate(Clause &clause, const llvm::MDNode &node,
-                          llvm::Function &function) {
+                          llvm::Function &function, const LocalSlots &locals) {
     auto invalid = [&] {
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "Unsupported predicate arguments in @" +
@@ -127,8 +124,8 @@ llvm::Error readPredicate(Clause &clause, const llvm::MDNode &node,
         }
 
         unsigned index = target->getArg() - 1;
-        auto *arg = resolveArgument(
-            function, *source, wrapper->getArg(index)->getType(), clause.kind);
+        auto *arg = resolveArgument(function, *source,
+                                    wrapper->getArg(index)->getType(), locals);
         if (!arg || clause.arguments[index]) {
             return invalid();
         }
@@ -139,12 +136,18 @@ llvm::Error readPredicate(Clause &clause, const llvm::MDNode &node,
     return llvm::Error::success();
 }
 
-llvm::Expected<AnnotationBlock> readBlock(BlockKind kind,
-                                          const llvm::MDNode &metadata,
-                                          llvm::Function &function,
-                                          llvm::Instruction *instruction) {
+llvm::Error readBlock(std::vector<AnnotationBlock> &blocks, BlockKind kind,
+                      llvm::Function &function, llvm::Instruction *instruction,
+                      const LocalSlots &locals) {
+    auto name = blockName(kind);
+    auto *metadata = instruction ? instruction->getMetadata(name)
+                                 : function.getMetadata(name);
+    if (!metadata) {
+        return llvm::Error::success();
+    }
+
     const unsigned firstClause = kind == BlockKind::FunctionContract ? 5 : 1;
-    if (metadata.getNumOperands() < firstClause) {
+    if (metadata->getNumOperands() < firstClause) {
         return llvm::createStringError(llvm::inconvertibleErrorCode(),
                                        "Malformed annotation block in @" +
                                            function.getName());
@@ -152,10 +155,10 @@ llvm::Expected<AnnotationBlock> readBlock(BlockKind kind,
 
     AnnotationBlock block{kind, &function, instruction, {}};
 
-    for (unsigned index = firstClause; index < metadata.getNumOperands();
+    for (unsigned index = firstClause; index < metadata->getNumOperands();
          ++index) {
         auto *node =
-            llvm::dyn_cast_or_null<llvm::MDNode>(metadata.getOperand(index));
+            llvm::dyn_cast_or_null<llvm::MDNode>(metadata->getOperand(index));
         auto clause =
             node ? parseClauseKind(kind, getTag(*node)) : std::nullopt;
 
@@ -166,21 +169,29 @@ llvm::Expected<AnnotationBlock> readBlock(BlockKind kind,
         }
 
         Clause parsed{*clause, readSourceLocation(*node)};
-        if (auto error = readPredicate(parsed, *node, function)) {
+        if (auto error = readPredicate(parsed, *node, function, locals)) {
             return error;
         }
 
         block.clauses.push_back(std::move(parsed));
     }
 
-    return block;
+    blocks.push_back(std::move(block));
+    return llvm::Error::success();
 }
 
 }
 
-bool pallas::irspec::isResult(const llvm::Function &function) {
+SpecOperator pallas::irspec::specOperator(const llvm::Function &function) {
     auto *node = function.getMetadata("pallas.specLib");
-    return node && getTag(*node) == "pallas.result";
+    if (!node) {
+        return SpecOperator::None;
+    }
+
+    return llvm::StringSwitch<SpecOperator>(getTag(*node))
+        .Case("pallas.old", SpecOperator::Old)
+        .Case("pallas.result", SpecOperator::Result)
+        .Default(SpecOperator::Unsupported);
 }
 
 llvm::StringRef pallas::irspec::blockName(BlockKind kind) {
@@ -192,38 +203,34 @@ llvm::Expected<std::vector<AnnotationBlock>>
 pallas::irspec::readAnnotations(llvm::Module &module) {
     std::vector<AnnotationBlock> blocks;
 
-    auto append = [&](BlockKind kind, const llvm::MDNode *metadata,
-                      llvm::Function &function,
-                      llvm::Instruction *instruction) -> llvm::Error {
-        if (!metadata) {
-            return llvm::Error::success();
-        }
-
-        auto block = readBlock(kind, *metadata, function, instruction);
-        if (!block) {
-            return block.takeError();
-        }
-
-        blocks.push_back(std::move(*block));
-        return llvm::Error::success();
-    };
-
     for (auto &function : module) {
         if (function.isDeclaration()) {
             continue;
         }
 
-        if (auto error = append(BlockKind::FunctionContract,
-                                function.getMetadata("pallas.fcontract"),
-                                function, nullptr)) {
+        if (auto error = readBlock(blocks, BlockKind::FunctionContract,
+                                   function, nullptr, LocalSlots{})) {
             return error;
         }
 
+        LocalSlots locals;
+        llvm::SmallVector<llvm::Instruction *> statements;
         for (auto &instruction : llvm::instructions(function)) {
-            if (auto error =
-                    append(BlockKind::Statements,
-                           instruction.getMetadata("pallas.stmntBlock"),
-                           function, &instruction)) {
+            if (auto *decl =
+                    llvm::dyn_cast<llvm::DbgDeclareInst>(&instruction)) {
+                locals.try_emplace(decl->getVariable(),
+                                   llvm::dyn_cast_or_null<llvm::AllocaInst>(
+                                       decl->getAddress()));
+            }
+
+            if (instruction.hasMetadata(blockName(BlockKind::Statements))) {
+                statements.push_back(&instruction);
+            }
+        }
+
+        for (auto *statement : statements) {
+            if (auto error = readBlock(blocks, BlockKind::Statements, function,
+                                       statement, locals)) {
                 return error;
             }
         }

@@ -3,6 +3,7 @@ add_llvm_library(pallas_rv_core STATIC
     instrumentation/Instrumentation.cpp
     instrumentation/AnnotationSites.cpp
     instrumentation/ContractCheck.cpp
+    instrumentation/Expression.cpp
     instrumentation/Predicate.cpp
     instrumentation/RuntimeCalls.cpp
     passes/RuntimeVerificationPass.cpp

@@ -62,6 +62,14 @@ llvm::Expected<bool> pallas::instrumentation::instrumentAnnotations(
         return error;
     }
 
+    // Check preconditions before reading any old values.
+    for (auto &site : *sites) {
+        if (site.clause->kind == irspec::ClauseKind::Requires) {
+            site.before =
+                &*site.block->function->getEntryBlock().getFirstInsertionPt();
+        }
+    }
+
     llvm::SmallPtrSet<const irspec::AnnotationBlock *, 8> consumed;
     for (const auto &site : *sites) {
         emitCheck(site);

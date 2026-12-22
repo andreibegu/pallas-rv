@@ -1,24 +1,90 @@
 #include "Predicate.h"
 
+#include "Expression.h"
+
 #include <llvm/ADT/MapVector.h>
 #include <llvm/IR/InstIterator.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/Module.h>
+#include <llvm/Transforms/Utils/Local.h>
 
 namespace pallas::instrumentation {
 
 namespace {
 
-struct ResultBinding {
-    llvm::SmallVector<llvm::CallInst *> calls;
-    llvm::SmallVector<const AnnotationSite *> sites;
+struct PredicateBinding {
+    llvm::SmallVector<llvm::CallInst *> results;
+    OldValues oldValues;
+    llvm::MapVector<irspec::Clause *, llvm::Function *> clauses;
+
+    bool needsParameters() const {
+        return !oldValues.calls.empty() || !results.empty();
+    }
 };
 
-llvm::Function *addResultParameter(llvm::Function &wrapper,
-                                   llvm::ArrayRef<llvm::CallInst *> results) {
+llvm::Error analyzePredicate(llvm::Function &wrapper,
+                             PredicateBinding &binding) {
+    using irspec::SpecOperator;
+
+    for (auto &instruction : llvm::instructions(wrapper)) {
+        auto *call = llvm::dyn_cast<llvm::CallInst>(&instruction);
+        auto *callee = call ? call->getCalledFunction() : nullptr;
+        if (!callee) {
+            continue;
+        }
+
+        switch (irspec::specOperator(*callee)) {
+        case SpecOperator::None:
+            continue;
+        case SpecOperator::Old:
+            if (!binding.oldValues.collect(*call)) {
+                return llvm::createStringError(
+                    llvm::inconvertibleErrorCode(),
+                    "Unsupported old expression in @" + wrapper.getName());
+            }
+            break;
+        case SpecOperator::Result:
+            binding.results.push_back(call);
+            break;
+        case SpecOperator::Unsupported:
+            return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                           "Unsupported specification call @" +
+                                               callee->getName());
+        }
+    }
+
+    for (auto [clause, function] : binding.clauses) {
+        if (clause->kind != irspec::ClauseKind::Ensures &&
+            binding.needsParameters()) {
+            return llvm::createStringError(
+                llvm::inconvertibleErrorCode(),
+                "Only postconditions can use old or result in @" +
+                    function->getName());
+        }
+
+        for (auto *result : binding.results) {
+            if (result->getType() != function->getReturnType() ||
+                result->getType()->isVoidTy()) {
+                return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                               "Invalid result in @" +
+                                                   function->getName());
+            }
+        }
+    }
+
+    return llvm::Error::success();
+}
+
+llvm::Function *addPredicateParameters(llvm::Function &wrapper,
+                                       const PredicateBinding &binding) {
     auto params = wrapper.getFunctionType()->params();
     llvm::SmallVector<llvm::Type *> types(params);
-    types.push_back(results.front()->getType());
+    for (auto *call : binding.oldValues.calls) {
+        types.push_back(call->getType());
+    }
+    if (!binding.results.empty()) {
+        types.push_back(binding.results.front()->getType());
+    }
 
     auto *type = llvm::FunctionType::get(wrapper.getReturnType(), types, false);
     auto *predicate = llvm::Function::Create(
@@ -33,9 +99,18 @@ llvm::Function *addResultParameter(llvm::Function &wrapper,
         arg.replaceAllUsesWith(predicate->getArg(arg.getArgNo()));
     }
 
-    auto *resultArg = predicate->getArg(params.size());
-    for (auto *call : results) {
-        call->replaceAllUsesWith(resultArg);
+    unsigned index = params.size();
+    for (auto *call : binding.oldValues.calls) {
+        auto *value = call->getArgOperand(0);
+        call->replaceAllUsesWith(predicate->getArg(index++));
+        call->eraseFromParent();
+        if (llvm::isa<llvm::Instruction>(value)) {
+            llvm::RecursivelyDeleteTriviallyDeadInstructions(value);
+        }
+    }
+
+    for (auto *call : binding.results) {
+        call->replaceAllUsesWith(predicate->getArg(index));
         call->eraseFromParent();
     }
 
@@ -48,48 +123,34 @@ llvm::Function *addResultParameter(llvm::Function &wrapper,
 }
 
 llvm::Error preparePredicates(llvm::ArrayRef<AnnotationSite> sites) {
-    llvm::MapVector<llvm::Function *, ResultBinding> bindings;
+    llvm::MapVector<llvm::Function *, PredicateBinding> bindings;
 
     for (const auto &site : sites) {
-        bindings[site.clause->predicate].sites.push_back(&site);
+        bindings[site.clause->predicate].clauses[site.clause] =
+            site.block->function;
     }
 
     for (auto &[wrapper, binding] : bindings) {
-        for (auto &instruction : llvm::instructions(wrapper)) {
-            auto *call = llvm::dyn_cast<llvm::CallInst>(&instruction);
-            auto *callee = call ? call->getCalledFunction() : nullptr;
-            if (!callee || !callee->hasMetadata("pallas.specLib")) {
-                continue;
-            }
-
-            if (!irspec::isResult(*callee)) {
-                return llvm::createStringError(
-                    llvm::inconvertibleErrorCode(),
-                    "Unsupported specification call @" + callee->getName());
-            }
-
-            for (auto *site : binding.sites) {
-                if (site->clause->kind != irspec::ClauseKind::Ensures ||
-                    call->getType() != site->block->function->getReturnType()) {
-                    return llvm::createStringError(
-                        llvm::inconvertibleErrorCode(),
-                        "Invalid result in @" + wrapper->getName());
-                }
-            }
-
-            binding.calls.push_back(call);
+        if (auto error = analyzePredicate(*wrapper, binding)) {
+            return error;
         }
     }
 
     for (auto &[wrapper, binding] : bindings) {
-        if (binding.calls.empty()) {
+        if (!binding.needsParameters()) {
             continue;
         }
 
-        auto *predicate = addResultParameter(*wrapper, binding.calls);
-        for (auto *site : binding.sites) {
-            site->clause->predicate = predicate;
-            site->clause->usesResult = true;
+        if (!binding.oldValues.calls.empty()) {
+            for (auto [clause, function] : binding.clauses) {
+                binding.oldValues.capture(*clause, *function);
+            }
+        }
+
+        auto *predicate = addPredicateParameters(*wrapper, binding);
+        for (auto [clause, function] : binding.clauses) {
+            clause->predicate = predicate;
+            clause->usesResult = !binding.results.empty();
         }
     }
 

@@ -5,7 +5,7 @@ import lit.formats
 
 config.name = 'Pallas RV'
 config.test_format = lit.formats.ShTest(False)
-config.suffixes = ['.ll', '.c']
+config.suffixes = ['.ll', '.c', '.cpp']
 config.test_source_root = os.path.dirname(__file__)
 
 project = os.path.dirname(config.test_source_root)
